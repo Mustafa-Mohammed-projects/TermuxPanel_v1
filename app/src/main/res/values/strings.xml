@@ -150,4 +150,20 @@
     <string name="st_setup_show">إظهار خطوات الإعداد مرة أخرى</string>
     <string name="st_reset">إعادة ضبط الحجم والألوان</string>
     <string name="st_about_text">Termux Panel %1$s — واجهة رسومية لـ Termux</string>
+    <string name="term_name">طرفية %1$d</string>
+    <string name="term_new">تبويب جديد</string>
+    <string name="term_close">إغلاق التبويب</string>
+    <string name="term_rename">إعادة تسمية التبويب</string>
+    <string name="st_color_output">تلوين مخرجات الأوامر البسيطة تلقائياً (ls وgrep وgit…)</string>
+    <string name="ed_find">بحث واستبدال</string>
+    <string name="ed_find_hint">بحث…</string>
+    <string name="ed_replace_hint">استبدال بـ…</string>
+    <string name="ed_replace_one">استبدال</string>
+    <string name="ed_replace_all">الكل</string>
+    <string name="ed_next">التالي</string>
+    <string name="ed_prev">السابق</string>
+    <string name="ed_no_match">لا نتائج</string>
+    <string name="ed_bad_regex">تعبير غير صالح</string>
+    <string name="ed_match_count">%1$d / %2$d</string>
+    <string name="ed_replaced">تم استبدال %1$d</string>
 </resources>

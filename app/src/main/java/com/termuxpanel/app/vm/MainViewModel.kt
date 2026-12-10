@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,6 +38,15 @@ data class ConsoleEntry(
     val cwd: String,
     val job: JobUi,
 )
+
+/** تبويب طرفية مستقل: سجله ومجلده الحالي وأمره الجاري. */
+class TermSession(val id: Long, name: String, startCwd: String) {
+    var name by mutableStateOf(name)
+    var cwd by mutableStateOf(startCwd)
+    var busy by mutableStateOf(false)
+    val entries = mutableStateListOf<ConsoleEntry>()
+    internal var currentJob: JobUi? = null
+}
 
 data class Pkg(val name: String, val version: String = "", val desc: String = "")
 data class FileItem(val name: String, val isDir: Boolean)
@@ -151,12 +161,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ───────── الطرفية ─────────
-    val console = mutableStateListOf<ConsoleEntry>()
-    var cwd by mutableStateOf(TERMUX_HOME); private set
-    var consoleBusy by mutableStateOf(false); private set
-    private var currentJob: JobUi? = null
+    // ───────── الطرفية (تبويبات متعددة) ─────────
+    val sessions = mutableStateListOf<TermSession>()
+    var activeSessionId by mutableLongStateOf(0L); private set
+    private var sessionCounter = 0
     val history = store.loadHistory().toMutableList()
+
+    /** التبويب الحالي. */
+    val session: TermSession
+        get() = sessions.firstOrNull { it.id == activeSessionId } ?: sessions.first()
+
+    val console get() = session.entries
+    val cwd get() = session.cwd
+    val consoleBusy get() = session.busy
+
+    init { newSession(TERMUX_HOME) }
+
+    fun newSession(startCwd: String = session.cwd) {
+        val sess = TermSession(System.nanoTime(), s(R.string.term_name, ++sessionCounter), startCwd)
+        sessions.add(sess)
+        activeSessionId = sess.id
+    }
+
+    fun selectSession(id: Long) {
+        if (sessions.any { it.id == id }) activeSessionId = id
+    }
+
+    fun renameSession(sess: TermSession, name: String) {
+        if (name.isNotBlank()) sess.name = name.trim().take(24)
+    }
+
+    fun closeSession(sess: TermSession) {
+        val idx = sessions.indexOf(sess)
+        if (idx < 0) return
+        sess.currentJob?.let { j -> if (j.running) viewModelScope.launch { jobs.stop(j) } }
+        sess.entries.forEach { e -> jobs.forget(e.job) }
+        sessions.removeAt(idx)
+        if (sessions.isEmpty()) {
+            newSession(TERMUX_HOME)
+        } else if (activeSessionId == sess.id) {
+            activeSessionId = sessions[idx.coerceAtMost(sessions.lastIndex)].id
+        }
+    }
 
     private var draft: String? = null
     var draftTick by mutableStateOf(0); private set
@@ -165,39 +211,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setDraft(text: String) { draft = text; draftTick++ }
     fun takeDraft(): String? = draft.also { draft = null }
 
-    fun clearConsole() {
-        console.forEach { if (!it.job.running) jobs.forget(it.job) }
-        console.removeAll { !it.job.running }
+    fun clearConsole(sess: TermSession = session) {
+        sess.entries.forEach { if (!it.job.running) jobs.forget(it.job) }
+        sess.entries.removeAll { !it.job.running }
     }
 
-    fun runConsole(raw: String) {
+    /** تهيئة ألوان ANSI: تُطبَّق على الأوامر البسيطة فقط (بلا أنابيب أو إعادة توجيه) كي لا تفسد النتائج. */
+    private fun colorPrelude(cmd: String): String {
+        if (!settings.colorOutput) return ""
+        if (cmd.any { it == '|' || it == '>' || it == '<' || it == '`' } || cmd.contains("\$(")) return ""
+        return "export CLICOLOR_FORCE=1 FORCE_COLOR=1 TERM=xterm-256color\n" +
+            "shopt -s expand_aliases 2>/dev/null\n" +
+            "alias ls='ls --color=always' grep='grep --color=always' egrep='grep -E --color=always' " +
+            "fgrep='grep -F --color=always' diff='diff --color=always' git='git -c color.ui=always'\n"
+    }
+
+    fun runConsole(raw: String, sess: TermSession = session) {
         val cmd = raw.trim()
-        if (cmd.isEmpty() || consoleBusy) return
-        if (cmd == "clear") { clearConsole(); return }
+        if (cmd.isEmpty() || sess.busy) return
+        if (cmd == "clear") { clearConsole(sess); return }
         if (history.lastOrNull() != cmd) history.add(cmd)
         store.saveHistory(history)
 
-        val startCwd = cwd
+        val startCwd = sess.cwd
         // نلتقط الدليل الحالي بعد الأمر ليعمل cd بين الأوامر
-        val script = cmd + "\n__rc=\$?\necho \"@@CWD@@\$(pwd)\"\nexit \$__rc"
+        val script = colorPrelude(cmd) + cmd + "\n__rc=\$?\necho \"@@CWD@@\$(pwd)\"\nexit \$__rc"
         val job = jobs.startJob(script, startCwd, KIND_TASK)
-        currentJob = job
-        consoleBusy = true
+        sess.currentJob = job
+        sess.busy = true
         job.onFinished = { j ->
             val t = j.text
             val i = t.lastIndexOf("@@CWD@@")
             if (i >= 0) {
                 val newCwd = t.substring(i + 7).lineSequence().firstOrNull()?.trim().orEmpty()
-                if (newCwd.isNotEmpty()) cwd = newCwd
+                if (newCwd.isNotEmpty()) sess.cwd = newCwd
             }
-            if (currentJob === j) { consoleBusy = false; currentJob = null }
+            if (sess.currentJob === j) { sess.busy = false; sess.currentJob = null }
         }
-        console.add(ConsoleEntry(System.nanoTime(), cmd, startCwd, job))
+        sess.entries.add(ConsoleEntry(System.nanoTime(), cmd, startCwd, job))
     }
 
     /** يوقف الأمر الجاري فعلياً (يقتل عملياته داخل Termux). */
-    fun cancelConsole() {
-        val j = currentJob ?: return
+    fun cancelConsole(sess: TermSession = session) {
+        val j = sess.currentJob ?: return
         viewModelScope.launch { jobs.stop(j) }
     }
 

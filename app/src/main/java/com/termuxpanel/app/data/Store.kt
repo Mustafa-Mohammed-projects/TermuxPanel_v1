@@ -18,6 +18,7 @@ data class AppSettings(
     val fontRev: Int = 0,
     val fontOnMono: Boolean = true,
     val setupDone: Boolean = false,
+    val colorOutput: Boolean = true,
 )
 
 /** تخزين محلي بسيط (SharedPreferences + JSON) للإعدادات والسجل والأوامر المحفوظة. */
@@ -35,6 +36,7 @@ class Store(ctx: Context) {
         fontRev = p.getInt("fontRev", 0),
         fontOnMono = p.getBoolean("fontOnMono", true),
         setupDone = p.getBoolean("setupDone", false),
+        colorOutput = p.getBoolean("colorOutput", true),
     )
 
     fun saveSettings(s: AppSettings) {
@@ -48,6 +50,7 @@ class Store(ctx: Context) {
             .putInt("fontRev", s.fontRev)
             .putBoolean("fontOnMono", s.fontOnMono)
             .putBoolean("setupDone", s.setupDone)
+            .putBoolean("colorOutput", s.colorOutput)
             .apply()
     }
 

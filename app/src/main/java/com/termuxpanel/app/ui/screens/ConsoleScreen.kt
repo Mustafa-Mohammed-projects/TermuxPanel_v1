@@ -1,7 +1,9 @@
 package com.termuxpanel.app.ui.screens
 
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,17 +19,23 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -37,6 +45,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.termuxpanel.app.R
 import com.termuxpanel.app.termux.LinkState
 import com.termuxpanel.app.termux.TERMUX_HOME
+import com.termuxpanel.app.ui.components.Ansi
 import com.termuxpanel.app.ui.components.ExtraKeysBar
 import com.termuxpanel.app.ui.components.JobProgressBar
 import com.termuxpanel.app.ui.components.rememberElapsed
@@ -77,6 +87,7 @@ import com.termuxpanel.app.ui.theme.Accent
 import com.termuxpanel.app.ui.theme.Danger
 import com.termuxpanel.app.vm.Completion
 import com.termuxpanel.app.vm.ConsoleEntry
+import com.termuxpanel.app.vm.TermSession
 import com.termuxpanel.app.vm.MainViewModel
 import kotlinx.coroutines.launch
 
@@ -97,8 +108,82 @@ private fun commonPrefix(items: List<String>): String {
     return p
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ConsoleScreen(vm: MainViewModel) {
+    val holder = rememberSaveableStateHolder()
+    var renaming by remember { mutableStateOf<TermSession?>(null) }
+    var renameText by remember { mutableStateOf("") }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                vm.sessions.toList().forEach { t ->
+                    val selected = t.id == vm.activeSessionId
+                    val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                    Row(
+                        Modifier.clip(RoundedCornerShape(10.dp)).background(bg)
+                            .combinedClickable(
+                                onClick = { vm.selectSession(t.id) },
+                                onLongClick = { renameText = t.name; renaming = t },
+                            )
+                            .padding(start = 12.dp, end = if (vm.sessions.size > 1) 4.dp else 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (t.busy) {
+                            Box(Modifier.padding(end = 6.dp).size(7.dp).clip(CircleShape).background(if (selected) fg else Accent))
+                        }
+                        Text(t.name, color = fg, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        if (vm.sessions.size > 1) {
+                            IconButton(onClick = { vm.closeSession(t) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Filled.Close, stringResource(R.string.term_close), Modifier.size(16.dp), tint = fg)
+                            }
+                        } else {
+                            Box(Modifier.size(32.dp, 36.dp))
+                        }
+                    }
+                }
+            }
+            IconButton(onClick = { vm.newSession() }) {
+                Icon(Icons.Filled.Add, stringResource(R.string.term_new), tint = Accent)
+            }
+        }
+
+        val sess = vm.session
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            holder.SaveableStateProvider(sess.id) { TerminalPane(vm, sess) }
+        }
+    }
+
+    renaming?.let { t ->
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text(stringResource(R.string.term_rename)) },
+            text = {
+                OutlinedTextField(renameText, { renameText = it }, singleLine = true)
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.renameSession(t, renameText); renaming = null }) {
+                    Text(stringResource(R.string.save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renaming = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun TerminalPane(vm: MainViewModel, sess: TermSession) {
     var tfv by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     var histPos by remember { mutableIntStateOf(-1) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -110,8 +195,8 @@ fun ConsoleScreen(vm: MainViewModel) {
     val ready = vm.link == LinkState.READY
     val termFg = LocalTermColor.current.takeOrElse { TermFg }
 
-    LaunchedEffect(vm.console.size, vm.console.lastOrNull()?.job?.text?.length) {
-        if (vm.console.isNotEmpty()) listState.scrollToItem(vm.console.lastIndex, 1_000_000)
+    LaunchedEffect(sess.entries.size, sess.entries.lastOrNull()?.job?.text?.length) {
+        if (sess.entries.isNotEmpty()) listState.scrollToItem(sess.entries.lastIndex, 1_000_000)
     }
 
     fun setText(t: String) {
@@ -126,7 +211,7 @@ fun ConsoleScreen(vm: MainViewModel) {
 
     fun submit() {
         if (tfv.text.isBlank()) return
-        vm.runConsole(tfv.text)
+        vm.runConsole(tfv.text, sess)
         setText("")
         histPos = -1
     }
@@ -182,8 +267,8 @@ fun ConsoleScreen(vm: MainViewModel) {
         val ch = c.lowercaseChar()
         LineEdit.readline(tfv, ch, ctrl, alt)?.let { tfv = it; suggestions = emptyList(); return }
         if (ctrl) when (ch) {
-            'c' -> if (vm.consoleBusy) vm.cancelConsole() else setText("")
-            'l' -> vm.clearConsole()
+            'c' -> if (sess.busy) vm.cancelConsole(sess) else setText("")
+            'l' -> vm.clearConsole(sess)
             'p' -> histPrev()
             'n' -> histNext()
             'i' -> doTab()
@@ -233,7 +318,7 @@ fun ConsoleScreen(vm: MainViewModel) {
             Modifier.weight(1f).fillMaxWidth()
                 .padding(horizontal = 12.dp).clip(RoundedCornerShape(14.dp)).background(TermBg),
         ) {
-            if (vm.console.isEmpty()) {
+            if (sess.entries.isEmpty()) {
                 Column(Modifier.padding(16.dp)) {
                     Mono(
                         stringResource(if (ready) R.string.console_hint_ready else R.string.console_hint_off),
@@ -247,13 +332,13 @@ fun ConsoleScreen(vm: MainViewModel) {
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(vm.console, key = { it.id }) { e ->
-                    EntryView(e, termFg, onCopy = { clipboard.setText(AnnotatedString(it)) }, onStop = { vm.cancelConsole() })
+                items(sess.entries, key = { it.id }) { e ->
+                    EntryView(e, termFg, onCopy = { clipboard.setText(AnnotatedString(it)) }, onStop = { vm.cancelConsole(sess) })
                 }
             }
         }
 
-        if (vm.consoleBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
+        if (sess.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
 
         if (suggestions.isNotEmpty()) {
             Row(
@@ -298,7 +383,7 @@ fun ConsoleScreen(vm: MainViewModel) {
                 },
                 enabled = ready,
                 singleLine = true,
-                prefix = { Mono(shortCwd(vm.cwd) + " $", color = Accent, size = 12.sp) },
+                prefix = { Mono(shortCwd(sess.cwd) + " $", color = Accent, size = 12.sp) },
                 textStyle = TextStyle(
                     fontFamily = LocalMonoFamily.current,
                     fontSize = (14f * LocalMonoScale.current).sp,
@@ -312,8 +397,8 @@ fun ConsoleScreen(vm: MainViewModel) {
                 shape = RoundedCornerShape(14.dp),
             )
             }
-            if (vm.consoleBusy) {
-                IconButton(onClick = { vm.cancelConsole() }) {
+            if (sess.busy) {
+                IconButton(onClick = { vm.cancelConsole(sess) }) {
                     Icon(Icons.Filled.Stop, stringResource(R.string.cd_stop), tint = Danger)
                 }
             } else {
@@ -356,7 +441,7 @@ private fun EntryView(e: ConsoleEntry, fg: Color, onCopy: (String) -> Unit, onSt
                     Icon(Icons.Filled.Stop, stringResource(R.string.cd_stop), Modifier.size(18.dp), tint = Danger)
                 }
             } else if (out.isNotEmpty()) {
-                IconButton(onClick = { onCopy(out) }, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = { onCopy(Ansi.strip(out)) }, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Filled.ContentCopy, stringResource(R.string.copy), Modifier.size(16.dp), tint = Dim)
                 }
             }
@@ -365,8 +450,10 @@ private fun EntryView(e: ConsoleEntry, fg: Color, onCopy: (String) -> Unit, onSt
             JobProgressBar(job)
             if (job.stopping) Mono(stringResource(R.string.console_stopping), color = Dim, size = 11.sp)
         }
-        if (out.isNotEmpty()) Mono(out, color = fg, size = 12.sp, selectable = true)
-        else if (job.running) Mono(stringResource(R.string.console_running), color = Dim, size = 12.sp)
+        if (out.isNotEmpty()) {
+            val shown = remember(out, fg) { if (Ansi.hasCodes(out)) Ansi.parse(out, fg, TermBg) else AnnotatedString(out) }
+            Mono(shown, color = fg, size = 12.sp, selectable = true)
+        } else if (job.running) Mono(stringResource(R.string.console_running), color = Dim, size = 12.sp)
         if (!job.running) {
             val code = job.exit
             val tail = when {

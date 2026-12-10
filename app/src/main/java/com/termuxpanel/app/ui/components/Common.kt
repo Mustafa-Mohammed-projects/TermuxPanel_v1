@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -48,6 +49,33 @@ val LocalTermColor = compositionLocalOf { Color.Unspecified }
 @Composable
 fun Mono(
     text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    size: TextUnit = 12.sp,
+    selectable: Boolean = false,
+) {
+    val fontSize = (size.value * LocalMonoScale.current).sp
+    val family = LocalMonoFamily.current
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        val t: @Composable () -> Unit = {
+            Text(
+                text,
+                modifier = modifier,
+                color = color,
+                fontFamily = family,
+                fontSize = fontSize,
+                lineHeight = (fontSize.value * 1.4f).sp,
+                textAlign = TextAlign.Start,
+            )
+        }
+        if (selectable) SelectionContainer { t() } else t()
+    }
+}
+
+/** نسخة تعرض نصاً ملوّناً (ألوان ANSI) بنفس مظهر [Mono]. */
+@Composable
+fun Mono(
+    text: AnnotatedString,
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
     size: TextUnit = 12.sp,

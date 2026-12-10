@@ -167,6 +167,21 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onPickFont: () -> Unit
 
                 // ───── الإعداد والإرجاع ─────
                 Panel(title = stringResource(R.string.st_more)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            stringResource(R.string.st_color_output),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Switch(
+                            checked = s.colorOutput,
+                            onCheckedChange = { v -> vm.update { it.copy(colorOutput = v) } },
+                        )
+                    }
                     if (s.setupDone) {
                         OutlinedButton(onClick = { vm.update { it.copy(setupDone = false) } }) {
                             Text(stringResource(R.string.st_setup_show))
