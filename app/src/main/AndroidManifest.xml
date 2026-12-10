@@ -4,6 +4,9 @@
     <!-- الإذن الذي يعرّفه تطبيق Termux للسماح بتشغيل الأوامر -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
 
+    <!-- مطلوب للمقبس المحلي (المخرجات الحية) والمتصفح المدمج -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- رؤية حزمة Termux على Android 11+ -->
     <queries>
         <package android:name="com.termux" />
@@ -15,6 +18,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Theme.TermuxPanel">
 
         <activity

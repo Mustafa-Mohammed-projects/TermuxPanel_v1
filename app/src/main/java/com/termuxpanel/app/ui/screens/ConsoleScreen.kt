@@ -65,6 +65,8 @@ import com.termuxpanel.app.R
 import com.termuxpanel.app.termux.LinkState
 import com.termuxpanel.app.termux.TERMUX_HOME
 import com.termuxpanel.app.ui.components.ExtraKeysBar
+import com.termuxpanel.app.ui.components.JobProgressBar
+import com.termuxpanel.app.ui.components.rememberElapsed
 import com.termuxpanel.app.ui.components.KeyMods
 import com.termuxpanel.app.ui.components.LineEdit
 import com.termuxpanel.app.ui.components.LocalMonoFamily
@@ -108,8 +110,8 @@ fun ConsoleScreen(vm: MainViewModel) {
     val ready = vm.link == LinkState.READY
     val termFg = LocalTermColor.current.takeOrElse { TermFg }
 
-    LaunchedEffect(vm.console.size, vm.console.lastOrNull()?.output) {
-        if (vm.console.isNotEmpty()) listState.animateScrollToItem(vm.console.lastIndex)
+    LaunchedEffect(vm.console.size, vm.console.lastOrNull()?.job?.text?.length) {
+        if (vm.console.isNotEmpty()) listState.scrollToItem(vm.console.lastIndex, 1_000_000)
     }
 
     fun setText(t: String) {
@@ -246,7 +248,7 @@ fun ConsoleScreen(vm: MainViewModel) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(vm.console, key = { it.id }) { e ->
-                    EntryView(e, termFg) { clipboard.setText(AnnotatedString(it)) }
+                    EntryView(e, termFg, onCopy = { clipboard.setText(AnnotatedString(it)) }, onStop = { vm.cancelConsole() })
                 }
             }
         }
@@ -333,29 +335,46 @@ fun ConsoleScreen(vm: MainViewModel) {
     }
 }
 
+/** يزيل سطر «@@CWD@@» الداخلي الذي يلتقط المجلد الحالي. */
+private fun cleanOutput(t: String): String {
+    val i = t.lastIndexOf("@@CWD@@")
+    return (if (i >= 0) t.substring(0, i) else t).trimEnd('\n', ' ')
+}
+
 @Composable
-private fun EntryView(e: ConsoleEntry, fg: Color, onCopy: (String) -> Unit) {
+private fun EntryView(e: ConsoleEntry, fg: Color, onCopy: (String) -> Unit, onStop: () -> Unit) {
+    val job = e.job
+    val out = cleanOutput(job.text)
+    val elapsed = rememberElapsed(job)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Mono(shortCwd(e.cwd) + " $ ", color = Accent, size = 12.sp)
             Mono(e.cmd, color = Color.White, size = 13.sp, modifier = Modifier.weight(1f), selectable = true)
-            if (!e.running && e.output.isNotEmpty()) {
-                IconButton(onClick = { onCopy(e.output) }, modifier = Modifier.size(28.dp)) {
+            if (job.running) {
+                Mono(elapsed, color = Dim, size = 11.sp)
+                IconButton(onClick = onStop, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Filled.Stop, stringResource(R.string.cd_stop), Modifier.size(18.dp), tint = Danger)
+                }
+            } else if (out.isNotEmpty()) {
+                IconButton(onClick = { onCopy(out) }, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Filled.ContentCopy, stringResource(R.string.copy), Modifier.size(16.dp), tint = Dim)
                 }
             }
         }
-        if (e.running) {
-            Mono(stringResource(R.string.console_running), color = Dim, size = 12.sp)
-        } else {
-            if (e.output.isNotEmpty()) Mono(e.output, color = fg, size = 12.sp, selectable = true)
-            val ok = e.exit == 0
+        if (job.running) {
+            JobProgressBar(job)
+            if (job.stopping) Mono(stringResource(R.string.console_stopping), color = Dim, size = 11.sp)
+        }
+        if (out.isNotEmpty()) Mono(out, color = fg, size = 12.sp, selectable = true)
+        else if (job.running) Mono(stringResource(R.string.console_running), color = Dim, size = 12.sp)
+        if (!job.running) {
+            val code = job.exit
             val tail = when {
-                e.exit == null -> null
-                ok -> stringResource(R.string.console_ok, e.ms)
-                else -> stringResource(R.string.console_fail, e.exit, e.ms)
+                code == null -> stringResource(R.string.console_ended, elapsed)
+                code == 0 -> stringResource(R.string.console_ok, elapsed)
+                else -> stringResource(R.string.console_fail, code, elapsed)
             }
-            if (tail != null) Mono(tail, color = if (ok) Color(0xFF5C8A6E) else Danger, size = 11.sp)
+            Mono(tail, color = if (code == 0) Color(0xFF5C8A6E) else Danger, size = 11.sp)
         }
     }
 }

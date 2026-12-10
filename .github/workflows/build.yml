@@ -26,7 +26,13 @@ jobs:
           gradle-version: 8.7
 
       - name: Build debug + release APK
-        run: gradle --no-daemon :app:assembleDebug :app:assembleRelease
+        shell: bash
+        run: gradle --no-daemon --console=plain :app:assembleDebug :app:assembleRelease 2>&1 | tee build.log
+
+      - name: Show compile errors only
+        if: failure()
+        run: |
+          grep -E '^e: |error:|Unresolved|FAILED' build.log | sort -u | head -n 60
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

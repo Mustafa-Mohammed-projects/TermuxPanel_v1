@@ -3,7 +3,6 @@ package com.termuxpanel.app.vm
 import android.app.Application
 import android.graphics.Typeface
 import android.net.Uri
-import android.os.SystemClock
 import android.util.Base64
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
@@ -17,31 +16,32 @@ import com.termuxpanel.app.R
 import com.termuxpanel.app.data.AppSettings
 import com.termuxpanel.app.data.Snippet
 import com.termuxpanel.app.data.Store
+import com.termuxpanel.app.termux.JobManager
+import com.termuxpanel.app.termux.JobUi
+import com.termuxpanel.app.termux.KIND_SERVICE
+import com.termuxpanel.app.termux.KIND_TASK
 import com.termuxpanel.app.termux.LinkState
 import com.termuxpanel.app.termux.TERMUX_HOME
 import com.termuxpanel.app.termux.TermuxBridge
 import com.termuxpanel.app.termux.shEscape
 import com.termuxpanel.app.termux.shq
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** سطر في الطرفية: الأمر والمهمة الحية التي تنفّذه. */
 data class ConsoleEntry(
     val id: Long,
     val cmd: String,
     val cwd: String,
-    val output: String = "",
-    val exit: Int? = null,
-    val running: Boolean = true,
-    val ms: Long = 0,
+    val job: JobUi,
 )
 
 data class Pkg(val name: String, val version: String = "", val desc: String = "")
 data class FileItem(val name: String, val isDir: Boolean)
-data class OpLog(val title: String, val text: String = "", val running: Boolean = true, val ok: Boolean = true)
+/** عملية حزم جارية/منتهية تعرضها نافذة السجل الحي. */
+data class OpLog(val title: String, val job: JobUi)
 
 /** حالة المحرر: [text] هو محتوى الملف عند فتحه. */
 data class EditorState(
@@ -60,6 +60,7 @@ const val EDITOR_MAX_BYTES = 200_000
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
     private val store = Store(app)
+    val jobs = JobManager(app, viewModelScope)
 
     private fun s(@StringRes id: Int, vararg a: Any): String = Loc.str(ctx, id, *a)
     private fun asset(name: String): String = ctx.assets.open(name).bufferedReader().use { it.readText() }
@@ -113,9 +114,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var infoLoading by mutableStateOf(false); private set
     var infoError by mutableStateOf<String?>(null); private set
 
+    private var jobsRestored = false
+
     fun refreshLink() {
         link = TermuxBridge.linkState(ctx)
         if (link == LinkState.READY && info.isEmpty() && !infoLoading) loadInfo()
+        if (link == LinkState.READY && !jobsRestored) {
+            jobsRestored = true
+            viewModelScope.launch {
+                jobs.cleanOld()
+                jobs.refreshStatus()
+            }
+        }
     }
 
     fun loadInfo() {
@@ -145,7 +155,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val console = mutableStateListOf<ConsoleEntry>()
     var cwd by mutableStateOf(TERMUX_HOME); private set
     var consoleBusy by mutableStateOf(false); private set
-    private var consoleJob: Job? = null
+    private var currentJob: JobUi? = null
     val history = store.loadHistory().toMutableList()
 
     private var draft: String? = null
@@ -155,57 +165,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setDraft(text: String) { draft = text; draftTick++ }
     fun takeDraft(): String? = draft.also { draft = null }
 
-    fun clearConsole() { console.clear() }
-
-    private fun updateEntry(id: Long, f: (ConsoleEntry) -> ConsoleEntry) {
-        val i = console.indexOfFirst { it.id == id }
-        if (i >= 0) console[i] = f(console[i])
+    fun clearConsole() {
+        console.forEach { if (!it.job.running) jobs.forget(it.job) }
+        console.removeAll { !it.job.running }
     }
 
     fun runConsole(raw: String) {
         val cmd = raw.trim()
         if (cmd.isEmpty() || consoleBusy) return
-        if (cmd == "clear") { console.clear(); return }
+        if (cmd == "clear") { clearConsole(); return }
         if (history.lastOrNull() != cmd) history.add(cmd)
         store.saveHistory(history)
 
-        val id = System.nanoTime()
         val startCwd = cwd
-        console.add(ConsoleEntry(id, cmd, startCwd))
+        // نلتقط الدليل الحالي بعد الأمر ليعمل cd بين الأوامر
+        val script = cmd + "\n__rc=\$?\necho \"@@CWD@@\$(pwd)\"\nexit \$__rc"
+        val job = jobs.startJob(script, startCwd, KIND_TASK)
+        currentJob = job
         consoleBusy = true
-        consoleJob = viewModelScope.launch {
-            val t0 = SystemClock.elapsedRealtime()
-            try {
-                // نلتقط الدليل الحالي بعد الأمر ليعمل cd بين الأوامر
-                val script = cmd + "\n__rc=\$?\necho \"@@CWD@@\$(pwd)\"\nexit \$__rc"
-                val r = TermuxBridge.run(ctx, script, startCwd, 600_000)
-                val marker = "@@CWD@@"
-                var so = r.stdout
-                val idx = so.lastIndexOf(marker)
-                if (idx >= 0) {
-                    val newCwd = so.substring(idx + marker.length).lineSequence().firstOrNull()?.trim().orEmpty()
-                    if (newCwd.isNotEmpty()) cwd = newCwd
-                    so = so.substring(0, idx)
-                }
-                val out = buildString {
-                    append(so)
-                    if (r.stderr.isNotBlank()) { if (isNotEmpty() && !endsWith("\n")) append('\n'); append(r.stderr) }
-                    r.error?.let { if (isNotEmpty() && !endsWith("\n")) append('\n'); append("⚠ ").append(it) }
-                }.trimEnd().takeLast(60_000)
-                updateEntry(id) {
-                    it.copy(output = out, exit = if (r.error != null) null else r.exitCode,
-                        running = false, ms = SystemClock.elapsedRealtime() - t0)
-                }
-            } catch (e: CancellationException) {
-                updateEntry(id) { it.copy(output = s(R.string.console_stopped), running = false) }
-                throw e
-            } finally {
-                consoleBusy = false
+        job.onFinished = { j ->
+            val t = j.text
+            val i = t.lastIndexOf("@@CWD@@")
+            if (i >= 0) {
+                val newCwd = t.substring(i + 7).lineSequence().firstOrNull()?.trim().orEmpty()
+                if (newCwd.isNotEmpty()) cwd = newCwd
             }
+            if (currentJob === j) { consoleBusy = false; currentJob = null }
         }
+        console.add(ConsoleEntry(System.nanoTime(), cmd, startCwd, job))
     }
 
-    fun cancelConsole() { consoleJob?.cancel() }
+    /** يوقف الأمر الجاري فعلياً (يقتل عملياته داخل Termux). */
+    fun cancelConsole() {
+        val j = currentJob ?: return
+        viewModelScope.launch { jobs.stop(j) }
+    }
 
     /** إكمال تلقائي (Tab) للأوامر وأسماء الملفات عبر compgen داخل Termux. */
     suspend fun complete(text: String, caret: Int): Completion? {
@@ -272,14 +266,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearSearch() { searchResults = null }
 
     private fun pkgOp(title: String, script: String) {
-        opLog = OpLog(title)
-        viewModelScope.launch {
-            val r = TermuxBridge.run(ctx, "export DEBIAN_FRONTEND=noninteractive\n$script 2>&1", timeoutMs = 900_000)
-            val text = (r.stdout + (r.error?.let { "\n⚠ $it" } ?: "")).trim().takeLast(40_000)
-            opLog = OpLog(title, text.ifBlank { s(R.string.op_no_output) }, running = false, ok = r.ok)
-            loadInstalled()
-            info = emptyMap()
-        }
+        val job = jobs.startJob("export DEBIAN_FRONTEND=noninteractive\n$script 2>&1", TERMUX_HOME, KIND_TASK)
+        job.onFinished = { loadInstalled(); info = emptyMap() }
+        opLog = OpLog(title, job)
     }
 
     fun installPkg(name: String) =
@@ -291,7 +280,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun upgradeAll() =
         pkgOp(s(R.string.op_upgrade_all), "pkg update -y && pkg upgrade -y -o Dpkg::Options::=--force-confnew")
 
-    fun dismissOp() { if (opLog?.running != true) opLog = null }
+    fun dismissOp() {
+        val op = opLog ?: return
+        if (!op.job.running) { jobs.forget(op.job); opLog = null }
+    }
 
     // ───────── الملفات ─────────
     var filesPath by mutableStateOf(TERMUX_HOME); private set
@@ -410,6 +402,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             onDone(err)
         }
     }
+
+    // ───────── الخدمات (Django / Flask / أي سيرفر) ─────────
+    var serviceDetail by mutableStateOf<String?>(null)
+    var web by mutableStateOf<String?>(null); private set
+
+    fun openWeb(url: String) { web = url }
+    fun closeWeb() { web = null }
+
+    fun startService(name: String, wd: String, cmd: String, port: Int?, autoRestart: Boolean) {
+        if (cmd.isBlank()) return
+        val job = jobs.startJob(cmd, wd.ifBlank { TERMUX_HOME }, KIND_SERVICE, name.ifBlank { cmd.take(24) }, port, autoRestart)
+        serviceDetail = job.id
+    }
+
+    fun stopJob(job: JobUi) { viewModelScope.launch { jobs.stop(job) } }
+    fun stopService(job: JobUi) { viewModelScope.launch { jobs.stop(job) } }
+    fun restartService(job: JobUi) { viewModelScope.launch { jobs.restart(job) } }
+    fun removeService(job: JobUi) {
+        if (serviceDetail == job.id) serviceDetail = null
+        viewModelScope.launch { jobs.remove(job) }
+    }
+    suspend fun refreshJobs() { if (link == LinkState.READY) jobs.refreshStatus() }
 
     // ───────── الأوامر المحفوظة ─────────
     val snippets = mutableStateListOf<Snippet>().also { it.addAll(store.loadSnippets()) }

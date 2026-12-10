@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Settings
@@ -43,7 +44,10 @@ import com.termuxpanel.app.ui.screens.EditorScreen
 import com.termuxpanel.app.ui.screens.FilesScreen
 import com.termuxpanel.app.ui.screens.HomeScreen
 import com.termuxpanel.app.ui.screens.PackagesScreen
+import com.termuxpanel.app.ui.screens.ServiceDetailScreen
+import com.termuxpanel.app.ui.screens.ServicesScreen
 import com.termuxpanel.app.ui.screens.SettingsScreen
+import com.termuxpanel.app.ui.screens.WebScreen
 import com.termuxpanel.app.ui.screens.SnippetsScreen
 import com.termuxpanel.app.ui.theme.Accent
 import com.termuxpanel.app.ui.theme.Danger
@@ -55,6 +59,7 @@ private data class TabDef(@StringRes val title: Int, val icon: ImageVector)
 private val Tabs = listOf(
     TabDef(R.string.tab_home, Icons.Filled.Dashboard),
     TabDef(R.string.tab_console, Icons.Filled.Terminal),
+    TabDef(R.string.tab_services, Icons.Filled.Dns),
     TabDef(R.string.tab_packages, Icons.Filled.Inventory2),
     TabDef(R.string.tab_files, Icons.Filled.Folder),
     TabDef(R.string.tab_snippets, Icons.Filled.Bolt),
@@ -104,12 +109,13 @@ fun App(vm: MainViewModel, onRequestPermission: () -> Unit, onPickFont: () -> Un
                 when (tab) {
                     0 -> HomeScreen(
                         vm, onRequestPermission,
-                        onGoPackages = { tab = 2 },
+                        onGoPackages = { tab = 3 },
                         onOpenSettings = { showSettings = true },
                     )
                     1 -> ConsoleScreen(vm)
-                    2 -> PackagesScreen(vm)
-                    3 -> FilesScreen(vm)
+                    2 -> ServicesScreen(vm)
+                    3 -> PackagesScreen(vm)
+                    4 -> FilesScreen(vm)
                     else -> SnippetsScreen(
                         vm,
                         onRun = { cmd -> vm.runConsole(cmd); tab = 1 },
@@ -125,5 +131,7 @@ fun App(vm: MainViewModel, onRequestPermission: () -> Unit, onPickFont: () -> Un
         if (vm.editor != null) {
             EditorScreen(vm)
         }
+        if (vm.serviceDetail != null && vm.web == null) ServiceDetailScreen(vm)
+        if (vm.web != null) WebScreen(vm)
     }
 }

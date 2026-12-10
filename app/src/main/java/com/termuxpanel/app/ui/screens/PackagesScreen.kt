@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -47,7 +48,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.termuxpanel.app.termux.LinkState
 import com.termuxpanel.app.ui.components.ErrorText
+import com.termuxpanel.app.ui.components.JobProgressBar
 import com.termuxpanel.app.ui.components.Loading
+import com.termuxpanel.app.ui.components.rememberElapsed
 import com.termuxpanel.app.ui.components.Mono
 import com.termuxpanel.app.ui.theme.Accent
 import com.termuxpanel.app.ui.theme.Danger
@@ -157,21 +160,39 @@ fun PackagesScreen(vm: MainViewModel) {
     }
 
     vm.opLog?.let { op ->
+        val job = op.job
+        val scroll = rememberScrollState()
+        val elapsed = rememberElapsed(job)
+        LaunchedEffect(job.text.length) { scroll.scrollTo(scroll.maxValue) }
         AlertDialog(
             onDismissRequest = { vm.dismissOp() },
             title = { Text(op.title, fontWeight = FontWeight.Bold) },
             text = {
-                if (op.running) {
-                    Row(verticalAlignment = Alignment.CenterVertically) { Loading(); Text("   " + stringResource(R.string.op_running)) }
-                } else {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Mono(op.text, selectable = true, size = 11.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    JobProgressBar(job)
+                    Mono(
+                        elapsed + if (!job.running) (if (job.exit == 0) "  ✓" else "  ✗ ${job.exit ?: ""}") else "",
+                        size = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(scroll)) {
+                        Mono(
+                            job.text.ifBlank {
+                                if (job.running) stringResource(R.string.op_running) else stringResource(R.string.op_no_output)
+                            },
+                            selectable = true, size = 11.sp,
+                        )
                     }
                 }
             },
             confirmButton = {
-                if (!op.running) TextButton(onClick = { vm.dismissOp() }) {
-                    Text(stringResource(if (op.ok) R.string.op_done else R.string.close))
+                if (job.running) {
+                    TextButton(onClick = { vm.stopJob(job) }) {
+                        Text(stringResource(R.string.cd_stop), color = Danger)
+                    }
+                } else {
+                    TextButton(onClick = { vm.dismissOp() }) {
+                        Text(stringResource(if (job.exit == 0) R.string.op_done else R.string.close))
+                    }
                 }
             },
         )

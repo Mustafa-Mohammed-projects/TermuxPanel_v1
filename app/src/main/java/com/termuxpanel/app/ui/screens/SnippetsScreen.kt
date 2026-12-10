@@ -64,12 +64,25 @@ private data class Draft(val id: Long?, val name: String, val cmd: String)
 @Composable
 fun SnippetsScreen(vm: MainViewModel, onRun: (String) -> Unit, onInsert: (String) -> Unit) {
     var draft by remember { mutableStateOf<Draft?>(null) }
+    var confirm by remember { mutableStateOf<Ready?>(null) }
     var section by rememberSaveable { mutableIntStateOf(0) }   // 0 = جاهزة، 1 = أوامري
     var catIndex by rememberSaveable { mutableIntStateOf(-1) } // -1 = الكل
     val ready = vm.link == LinkState.READY
     val lang = vm.settings.lang
     val ctx = LocalContext.current
     val savedMsg = stringResource(R.string.sn_saved)
+
+    confirm?.let { r ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(r.title(lang), fontWeight = FontWeight.Bold) },
+            text = { Text(r.note(lang) ?: "") },
+            confirmButton = {
+                TextButton(onClick = { confirm = null; onRun(r.cmd) }) { Text(stringResource(R.string.run)) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -109,7 +122,7 @@ fun SnippetsScreen(vm: MainViewModel, onRun: (String) -> Unit, onInsert: (String
                             IconButton(onClick = { onInsert(r.cmd) }) {
                                 Icon(Icons.Filled.Keyboard, stringResource(R.string.sn_insert))
                             }
-                            IconButton(onClick = { onRun(r.cmd) }, enabled = ready && !r.editFirst) {
+                            IconButton(onClick = { if (r.note(lang) != null) confirm = r else onRun(r.cmd) }, enabled = ready && !r.editFirst) {
                                 Icon(
                                     Icons.Filled.PlayArrow, stringResource(R.string.run),
                                     tint = if (ready && !r.editFirst) Accent else MaterialTheme.colorScheme.outline,

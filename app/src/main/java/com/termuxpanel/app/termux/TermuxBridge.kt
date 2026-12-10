@@ -73,8 +73,37 @@ object TermuxBridge {
         pending.remove(id)?.complete(result)
     }
 
+    private fun buildIntent(script: String, workdir: String, args: List<String>, pi: PendingIntent?): Intent {
+        // $0 = "_" ثم الوسائط تصبح $1 $2 …
+        val argv = if (args.isEmpty()) arrayOf("-c", script) else arrayOf("-c", script, "_", *args.toTypedArray())
+        return Intent("com.termux.RUN_COMMAND").apply {
+            setClassName(TERMUX_PKG, "com.termux.app.RunCommandService")
+            putExtra("com.termux.RUN_COMMAND_PATH", "$TERMUX_PREFIX/bin/bash")
+            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", argv)
+            putExtra("com.termux.RUN_COMMAND_WORKDIR", workdir)
+            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+            if (pi != null) putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi)
+        }
+    }
+
+    /** يتحقق من الجاهزية ويعيد رسالة خطأ إن وُجدت. */
+    private fun precheck(app: Context): CmdResult? = when (linkState(app)) {
+        LinkState.NOT_INSTALLED -> CmdResult(error = Loc.str(app, R.string.err_not_installed))
+        LinkState.NO_PERMISSION -> CmdResult(error = Loc.str(app, R.string.err_no_permission))
+        LinkState.READY -> null
+    }
+
+    private fun startService(app: Context, intent: Intent): CmdResult? = try {
+        app.startForegroundService(intent)
+        null
+    } catch (e: SecurityException) {
+        CmdResult(error = Loc.str(app, R.string.err_denied, e.message.orEmpty()))
+    } catch (e: Exception) {
+        CmdResult(error = e.message ?: e.javaClass.simpleName)
+    }
+
     /**
-     * ينفّذ سكربت bash داخل Termux في الخلفية ويعيد النتيجة.
+     * ينفّذ سكربت bash داخل Termux في الخلفية ويعيد النتيجة عند انتهائه.
      * @param script نص الأمر/السكربت الذي يُمرَّر إلى ‎`bash -c`‎
      * @param args وسائط موضعية تصل السكربت كـ ‎$1 $2 …‎ (تتجنّب مشاكل الاقتباس)
      */
@@ -86,11 +115,7 @@ object TermuxBridge {
         args: List<String> = emptyList(),
     ): CmdResult {
         val app = ctx.applicationContext
-        when (linkState(app)) {
-            LinkState.NOT_INSTALLED -> return CmdResult(error = Loc.str(app, R.string.err_not_installed))
-            LinkState.NO_PERMISSION -> return CmdResult(error = Loc.str(app, R.string.err_no_permission))
-            LinkState.READY -> Unit
-        }
+        precheck(app)?.let { return it }
 
         val id = counter.incrementAndGet()
         val deferred = CompletableDeferred<CmdResult>()
@@ -104,26 +129,9 @@ object TermuxBridge {
             (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
         val pi = PendingIntent.getBroadcast(app, id, resultIntent, flags)
 
-        // $0 = "_" ثم الوسائط تصبح $1 $2 …
-        val argv = if (args.isEmpty()) arrayOf("-c", script) else arrayOf("-c", script, "_", *args.toTypedArray())
-
-        val intent = Intent("com.termux.RUN_COMMAND").apply {
-            setClassName(TERMUX_PKG, "com.termux.app.RunCommandService")
-            putExtra("com.termux.RUN_COMMAND_PATH", "$TERMUX_PREFIX/bin/bash")
-            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", argv)
-            putExtra("com.termux.RUN_COMMAND_WORKDIR", workdir)
-            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
-            putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi)
-        }
-
-        try {
-            app.startForegroundService(intent)
-        } catch (e: SecurityException) {
+        startService(app, buildIntent(script, workdir, args, pi))?.let {
             pending.remove(id)
-            return CmdResult(error = Loc.str(app, R.string.err_denied, e.message.orEmpty()))
-        } catch (e: Exception) {
-            pending.remove(id)
-            return CmdResult(error = e.message ?: e.javaClass.simpleName)
+            return it
         }
 
         val res = withTimeoutOrNull(timeoutMs) { deferred.await() }
@@ -132,6 +140,21 @@ object TermuxBridge {
             return CmdResult(timedOut = true, error = Loc.str(app, R.string.err_timeout, timeoutMs / 1000))
         }
         return res
+    }
+
+    /**
+     * يُطلق سكربتاً دون انتظار نتيجته (للمهام الطويلة التي تبث مخرجاتها عبر مقبس محلي).
+     * يعيد null عند نجاح الإرسال، أو نتيجة تحمل رسالة الخطأ.
+     */
+    fun fire(
+        ctx: Context,
+        script: String,
+        workdir: String = TERMUX_HOME,
+        args: List<String> = emptyList(),
+    ): CmdResult? {
+        val app = ctx.applicationContext
+        precheck(app)?.let { return it }
+        return startService(app, buildIntent(script, workdir, args, null))
     }
 }
 

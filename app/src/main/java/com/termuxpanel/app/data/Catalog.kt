@@ -8,6 +8,8 @@ enum class Cat(val ar: String, val en: String) {
     FILES("الملفات", "Files"),
     DEV("البرمجة", "Development"),
     TOOLS("أدوات", "Tools"),
+    SECURITY("أمن وشبكات", "Security"),
+    WEB("خوادم ويب", "Web servers"),
     TERMUX("Termux", "Termux"),
 }
 
@@ -21,8 +23,11 @@ data class Ready(
     val en: String,
     val cmd: String,
     val editFirst: Boolean = false,
+    val noteAr: String? = null,
+    val noteEn: String? = null,
 ) {
     fun title(lang: String) = if (lang == "ar") ar else en
+    fun note(lang: String): String? = if (lang == "ar") noteAr else noteEn
 }
 
 object Catalog {
@@ -128,6 +133,65 @@ object Catalog {
             "pkg install -y jq"),
         Ready(Cat.TOOLS, "تثبيت Termux:API (أوامر termux-*)", "Install Termux:API (termux-* commands)",
             "pkg install -y termux-api"),
+
+        // ───── أمن وشبكات (للاختبار المصرّح به فقط) ─────
+        Ready(Cat.SECURITY, "تثبيت nmap — فاحص الشبكات", "Install nmap (network scanner)",
+            "pkg install -y nmap || echo 'package not available: nmap'"),
+        Ready(Cat.SECURITY, "تثبيت hydra — اختبار كلمات المرور", "Install hydra",
+            "pkg install -y hydra || echo 'package not available: hydra'"),
+        Ready(Cat.SECURITY, "تثبيت john — كسر التجزئات", "Install John the Ripper",
+            "pkg install -y john || echo 'package not available: john'"),
+        Ready(Cat.SECURITY, "تثبيت sqlmap", "Install sqlmap",
+            "pkg install -y sqlmap || echo 'package not available: sqlmap'"),
+        Ready(Cat.SECURITY, "تثبيت whois", "Install whois",
+            "pkg install -y whois || echo 'package not available: whois'"),
+        Ready(Cat.SECURITY, "تثبيت dig / nslookup (dnsutils)", "Install dig / nslookup (dnsutils)",
+            "pkg install -y dnsutils || echo 'package not available: dnsutils'"),
+        Ready(Cat.SECURITY, "تثبيت netcat", "Install netcat",
+            "pkg install -y netcat-openbsd || echo 'package not available: netcat-openbsd'"),
+        Ready(Cat.SECURITY, "تثبيت tor", "Install tor",
+            "pkg install -y tor || echo 'package not available: tor'"),
+        Ready(Cat.SECURITY, "تثبيت proxychains", "Install proxychains-ng",
+            "pkg install -y proxychains-ng || echo 'package not available: proxychains-ng'"),
+        Ready(Cat.SECURITY, "تثبيت masscan", "Install masscan",
+            "pkg install -y masscan || echo 'package not available: masscan'"),
+        Ready(Cat.SECURITY, "تثبيت tcpdump", "Install tcpdump",
+            "pkg install -y tcpdump || echo 'package not available: tcpdump'"),
+        Ready(Cat.SECURITY, "تثبيت traceroute", "Install traceroute",
+            "pkg install -y traceroute || echo 'package not available: traceroute'"),
+        Ready(Cat.SECURITY, "تثبيت mtr", "Install mtr",
+            "pkg install -y mtr || echo 'package not available: mtr'"),
+        Ready(Cat.SECURITY, "تثبيت openssh", "Install openssh",
+            "pkg install -y openssh || echo 'package not available: openssh'"),
+        Ready(Cat.SECURITY, "تثبيت nikto", "Install nikto",
+            "pkg install -y perl git && git clone --depth 1 https://github.com/sullo/nikto ~/nikto && echo 'run: perl ~/nikto/program/nikto.pl -h HOST'"),
+        Ready(Cat.SECURITY, "فحص منافذ مضيف", "Scan host ports",
+            "nmap -T4 -F HOST", editFirst = true,
+            noteAr = "افحص فقط الأجهزة التي تملكها أو لديك إذن كتابي باختبارها.",
+            noteEn = "Only scan hosts you own or have written permission to test."),
+        Ready(Cat.SECURITY, "اكتشاف أجهزة الشبكة المحلية", "Discover local network hosts",
+            "nmap -sn 192.168.1.0/24", editFirst = true),
+        Ready(Cat.SECURITY, "تثبيت Metasploit (ثقيل)", "Install Metasploit (heavy)",
+            "pkg install -y curl && bash <(curl -fsSL https://raw.githubusercontent.com/gushmazuko/metasploit_in_termux/master/metasploit.sh)",
+            noteAr = "سكربت خارجي (طرف ثالث) غير رسمي، يحتاج أكثر من 1 جيجابايت ووقتاً طويلاً وقد يفشل حسب جهازك ونسخة Termux. المهام هنا لا تدعم الإدخال التفاعلي، فإن طلب السكربت إجابة قد يتوقف. استخدمه للاختبار المصرّح به فقط. هل تريد المتابعة؟",
+            noteEn = "Unofficial third-party script, needs 1 GB+ and a long time, and may fail depending on your device and Termux version. Jobs here have no interactive input, so a prompt may stall it. Use only for authorized testing. Continue?"),
+
+        // ───── خوادم ويب ─────
+        Ready(Cat.WEB, "تثبيت Python + Flask", "Install Python + Flask",
+            "pkg install -y python && pip install flask"),
+        Ready(Cat.WEB, "تثبيت Django", "Install Django",
+            "pkg install -y python && pip install django"),
+        Ready(Cat.WEB, "تثبيت FastAPI + uvicorn", "Install FastAPI + uvicorn",
+            "pkg install -y python && pip install fastapi uvicorn"),
+        Ready(Cat.WEB, "تثبيت Node.js", "Install Node.js", "pkg install -y nodejs"),
+        Ready(Cat.WEB, "تثبيت PHP", "Install PHP", "pkg install -y php"),
+        Ready(Cat.WEB, "تثبيت nginx", "Install nginx", "pkg install -y nginx"),
+        Ready(Cat.WEB, "تثبيت Apache", "Install Apache", "pkg install -y apache2"),
+        Ready(Cat.WEB, "تثبيت MariaDB", "Install MariaDB", "pkg install -y mariadb"),
+        Ready(Cat.WEB, "تثبيت PostgreSQL", "Install PostgreSQL", "pkg install -y postgresql"),
+        Ready(Cat.WEB, "تثبيت Redis", "Install Redis", "pkg install -y redis"),
+        Ready(Cat.WEB, "تثبيت SQLite", "Install SQLite", "pkg install -y sqlite"),
+        Ready(Cat.WEB, "تثبيت cloudflared (نفق)", "Install cloudflared (tunnel)", "pkg install -y cloudflared"),
 
         // ───── Termux ─────
         Ready(Cat.TERMUX, "معلومات Termux", "Termux info",
