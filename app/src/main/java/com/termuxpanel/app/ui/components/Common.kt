@@ -1,6 +1,7 @@
 package com.termuxpanel.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +35,15 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** مقياس حجم خط الطرفية/المحرر/الأكواد (من الإعدادات). */
+val LocalMonoScale = compositionLocalOf { 1f }
+
+/** عائلة الخط الأحادي (قد تكون الخط المخصص إن فُعّل تطبيقه على الطرفية). */
+val LocalMonoFamily = compositionLocalOf<FontFamily> { FontFamily.Monospace }
+
+/** لون نص الطرفية والمحرر المختار؛ Unspecified = الافتراضي. */
+val LocalTermColor = compositionLocalOf { Color.Unspecified }
+
 /** نص أحادي المسافة يُعرض دائماً من اليسار لليمين (مخرجات الطرفية والأوامر). */
 @Composable
 fun Mono(
@@ -42,15 +53,17 @@ fun Mono(
     size: TextUnit = 12.sp,
     selectable: Boolean = false,
 ) {
+    val fontSize = (size.value * LocalMonoScale.current).sp
+    val family = LocalMonoFamily.current
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         val t: @Composable () -> Unit = {
             Text(
                 text,
                 modifier = modifier,
                 color = color,
-                fontFamily = FontFamily.Monospace,
-                fontSize = size,
-                lineHeight = (size.value * 1.4f).sp,
+                fontFamily = family,
+                fontSize = fontSize,
+                lineHeight = (fontSize.value * 1.4f).sp,
                 textAlign = TextAlign.Start,
             )
         }
@@ -89,6 +102,23 @@ fun StatusPill(text: String, color: Color) {
             Spacer(Modifier.size(8.dp))
             Text(text, color = color, style = MaterialTheme.typography.labelLarge)
         }
+    }
+}
+
+/** زر اختيار على شكل حبة (للتصنيفات والتبديل بين الأقسام). */
+@Composable
+fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
+    val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    Surface(
+        shape = CircleShape,
+        color = bg,
+        modifier = Modifier.clip(CircleShape).clickable(onClick = onClick),
+    ) {
+        Text(
+            text, color = fg, style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
     }
 }
 

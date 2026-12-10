@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import com.termuxpanel.app.Loc
+import com.termuxpanel.app.R
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
@@ -74,17 +76,19 @@ object TermuxBridge {
     /**
      * ينفّذ سكربت bash داخل Termux في الخلفية ويعيد النتيجة.
      * @param script نص الأمر/السكربت الذي يُمرَّر إلى ‎`bash -c`‎
+     * @param args وسائط موضعية تصل السكربت كـ ‎$1 $2 …‎ (تتجنّب مشاكل الاقتباس)
      */
     suspend fun run(
         ctx: Context,
         script: String,
         workdir: String = TERMUX_HOME,
         timeoutMs: Long = 180_000,
+        args: List<String> = emptyList(),
     ): CmdResult {
         val app = ctx.applicationContext
         when (linkState(app)) {
-            LinkState.NOT_INSTALLED -> return CmdResult(error = "Termux غير مثبّت")
-            LinkState.NO_PERMISSION -> return CmdResult(error = "إذن RUN_COMMAND غير ممنوح")
+            LinkState.NOT_INSTALLED -> return CmdResult(error = Loc.str(app, R.string.err_not_installed))
+            LinkState.NO_PERMISSION -> return CmdResult(error = Loc.str(app, R.string.err_no_permission))
             LinkState.READY -> Unit
         }
 
@@ -100,23 +104,23 @@ object TermuxBridge {
             (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
         val pi = PendingIntent.getBroadcast(app, id, resultIntent, flags)
 
+        // $0 = "_" ثم الوسائط تصبح $1 $2 …
+        val argv = if (args.isEmpty()) arrayOf("-c", script) else arrayOf("-c", script, "_", *args.toTypedArray())
+
         val intent = Intent("com.termux.RUN_COMMAND").apply {
             setClassName(TERMUX_PKG, "com.termux.app.RunCommandService")
             putExtra("com.termux.RUN_COMMAND_PATH", "$TERMUX_PREFIX/bin/bash")
-            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", script))
+            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", argv)
             putExtra("com.termux.RUN_COMMAND_WORKDIR", workdir)
             putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
             putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi)
         }
 
         try {
-            if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(intent) else app.startService(intent)
+            app.startForegroundService(intent)
         } catch (e: SecurityException) {
             pending.remove(id)
-            return CmdResult(
-                error = "رفض Termux الطلب. فعّل allow-external-apps=true في ~/.termux/termux.properties " +
-                    "ثم أعد تشغيل Termux.\n(${e.message})"
-            )
+            return CmdResult(error = Loc.str(app, R.string.err_denied, e.message.orEmpty()))
         } catch (e: Exception) {
             pending.remove(id)
             return CmdResult(error = e.message ?: e.javaClass.simpleName)
@@ -125,14 +129,14 @@ object TermuxBridge {
         val res = withTimeoutOrNull(timeoutMs) { deferred.await() }
         if (res == null) {
             pending.remove(id)
-            return CmdResult(timedOut = true, error = "انتهت المهلة (${timeoutMs / 1000}ث)")
+            return CmdResult(timedOut = true, error = Loc.str(app, R.string.err_timeout, timeoutMs / 1000))
         }
         return res
     }
-
-    fun hasPermission(ctx: Context) =
-        ctx.checkSelfPermission(TERMUX_PERMISSION) == PackageManager.PERMISSION_GRANTED
 }
 
 /** يحمي نصاً ليُستعمل كوسيط واحد داخل bash. */
 fun String.shq(): String = "'" + replace("'", "'\\''") + "'"
+
+/** يهرّب الرموز الخاصة في اسم ملف ليُدرج في سطر أوامر (للإكمال التلقائي). */
+fun String.shEscape(): String = replace(Regex("([^A-Za-z0-9_@%+=:,./~-])"), "\\\\$1")

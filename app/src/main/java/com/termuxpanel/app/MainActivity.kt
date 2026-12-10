@@ -6,12 +6,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import com.termuxpanel.app.termux.TERMUX_PERMISSION
-import com.termuxpanel.app.ui.App
-import com.termuxpanel.app.ui.theme.TermuxPanelTheme
+import com.termuxpanel.app.ui.Root
 import com.termuxpanel.app.vm.MainViewModel
 
 class MainActivity : ComponentActivity() {
@@ -21,16 +17,20 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { vm.refreshLink() }
 
+    private val fontLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) vm.importFont(uri)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            TermuxPanelTheme {
-                // الواجهة عربية من اليمين لليسار؛ نصوص الطرفية فقط تُعرض LTR داخل Mono
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    App(vm, onRequestPermission = { permissionLauncher.launch(TERMUX_PERMISSION) })
-                }
-            }
+            Root(
+                vm = vm,
+                onRequestPermission = { permissionLauncher.launch(TERMUX_PERMISSION) },
+                onPickFont = { fontLauncher.launch(arrayOf("*/*")) },
+            )
         }
     }
 

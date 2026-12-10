@@ -1,22 +1,33 @@
 package com.termuxpanel.app.vm
 
 import android.app.Application
+import android.graphics.Typeface
+import android.net.Uri
 import android.os.SystemClock
+import android.util.Base64
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.termuxpanel.app.Loc
+import com.termuxpanel.app.R
+import com.termuxpanel.app.data.AppSettings
 import com.termuxpanel.app.data.Snippet
 import com.termuxpanel.app.data.Store
 import com.termuxpanel.app.termux.LinkState
 import com.termuxpanel.app.termux.TERMUX_HOME
 import com.termuxpanel.app.termux.TermuxBridge
+import com.termuxpanel.app.termux.shEscape
 import com.termuxpanel.app.termux.shq
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 data class ConsoleEntry(
     val id: Long,
@@ -30,12 +41,71 @@ data class ConsoleEntry(
 
 data class Pkg(val name: String, val version: String = "", val desc: String = "")
 data class FileItem(val name: String, val isDir: Boolean)
-data class FilePreview(val name: String, val text: String)
 data class OpLog(val title: String, val text: String = "", val running: Boolean = true, val ok: Boolean = true)
+
+/** حالة المحرر: [text] هو محتوى الملف عند فتحه. */
+data class EditorState(
+    val path: String,
+    val name: String,
+    val loading: Boolean = true,
+    val text: String = "",
+    val error: String? = null,
+)
+
+/** نتيجة الإكمال التلقائي: تستبدل النص من [start] حتى المؤشر بأحد [candidates]. */
+data class Completion(val start: Int, val candidates: List<String>)
+
+const val EDITOR_MAX_BYTES = 200_000
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
     private val store = Store(app)
+
+    private fun s(@StringRes id: Int, vararg a: Any): String = Loc.str(ctx, id, *a)
+    private fun asset(name: String): String = ctx.assets.open(name).bufferedReader().use { it.readText() }
+
+    // ───────── الإعدادات ─────────
+    var settings by mutableStateOf(store.loadSettings()); private set
+
+    fun update(f: (AppSettings) -> AppSettings) {
+        settings = f(settings)
+        store.saveSettings(settings)
+    }
+
+    /** 0 = لا شيء، 1 = تم تطبيق الخط، 2 = ملف غير صالح */
+    var fontStatus by mutableStateOf(0); private set
+
+    fun fontFile() = File(ctx.filesDir, "custom_font.ttf")
+
+    fun importFont(uri: Uri) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                val tmp = File(ctx.filesDir, "custom_font.tmp")
+                try {
+                    ctx.contentResolver.openInputStream(uri)?.use { input ->
+                        tmp.outputStream().use { input.copyTo(it) }
+                    } ?: return@withContext false
+                    val valid = runCatching { Typeface.Builder(tmp).build() != null }.getOrDefault(false)
+                    if (valid) {
+                        fontFile().delete()
+                        tmp.renameTo(fontFile())
+                    } else tmp.delete()
+                    valid
+                } catch (e: Exception) {
+                    tmp.delete()
+                    false
+                }
+            }
+            if (ok) update { it.copy(customFont = true, fontRev = it.fontRev + 1) }
+            fontStatus = if (ok) 1 else 2
+        }
+    }
+
+    fun removeFont() {
+        fontFile().delete()
+        fontStatus = 0
+        update { it.copy(customFont = false, fontRev = it.fontRev + 1) }
+    }
 
     // ───────── الاتصال ─────────
     var link by mutableStateOf(TermuxBridge.linkState(app)); private set
@@ -53,15 +123,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         infoLoading = true
         infoError = null
         viewModelScope.launch {
-            val script = ctx.assets.open("info.sh").bufferedReader().use { it.readText() }
-            val r = TermuxBridge.run(ctx, script, timeoutMs = 30_000)
+            val r = TermuxBridge.run(ctx, asset("info.sh"), timeoutMs = 30_000)
             if (r.error != null) {
                 infoError = r.error
             } else {
                 info = r.stdout.lineSequence()
                     .mapNotNull { l -> l.split("=", limit = 2).takeIf { it.size == 2 } }
                     .associate { it[0].trim() to it[1].trim() }
-                if (info.isEmpty()) infoError = r.combined.ifBlank { "لا توجد بيانات (رمز الخروج ${r.exitCode})" }
+                if (info.isEmpty()) {
+                    infoError = r.combined.ifBlank { s(R.string.info_no_data, r.exitCode) }
+                } else if (!settings.setupDone) {
+                    // نجح تنفيذ أمر عبر RUN_COMMAND = Termux يقبل الأوامر الخارجية = الإعداد مكتمل
+                    update { it.copy(setupDone = true) }
+                }
             }
             infoLoading = false
         }
@@ -73,6 +147,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var consoleBusy by mutableStateOf(false); private set
     private var consoleJob: Job? = null
     val history = store.loadHistory().toMutableList()
+
+    private var draft: String? = null
+    var draftTick by mutableStateOf(0); private set
+
+    /** يضع نصاً في خانة إدخال الطرفية دون تنفيذه. */
+    fun setDraft(text: String) { draft = text; draftTick++ }
+    fun takeDraft(): String? = draft.also { draft = null }
+
+    fun clearConsole() { console.clear() }
 
     private fun updateEntry(id: Long, f: (ConsoleEntry) -> ConsoleEntry) {
         val i = console.indexOfFirst { it.id == id }
@@ -114,7 +197,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         running = false, ms = SystemClock.elapsedRealtime() - t0)
                 }
             } catch (e: CancellationException) {
-                updateEntry(id) { it.copy(output = "⚠ أُوقف الانتظار (قد يستمر الأمر داخل Termux)", running = false) }
+                updateEntry(id) { it.copy(output = s(R.string.console_stopped), running = false) }
                 throw e
             } finally {
                 consoleBusy = false
@@ -123,6 +206,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelConsole() { consoleJob?.cancel() }
+
+    /** إكمال تلقائي (Tab) للأوامر وأسماء الملفات عبر compgen داخل Termux. */
+    suspend fun complete(text: String, caret: Int): Completion? {
+        if (link != LinkState.READY) return null
+        val before = text.substring(0, caret.coerceIn(0, text.length))
+        var start = before.length
+        while (start > 0 && !before[start - 1].isWhitespace() && before[start - 1] !in ";|&(") start--
+        val raw = before.substring(start)
+        if (raw.startsWith("\"") || raw.startsWith("'")) return null
+        val token = raw.replace(Regex("\\\\(.)"), "\$1")
+        val head = before.substring(0, start).trimEnd()
+        val cmdPos = head.isEmpty() || head.last() in ";|&("
+        val mode = if (cmdPos && !token.contains('/')) "c" else "f"
+        if (mode == "c" && token.isEmpty()) return null
+
+        val r = TermuxBridge.run(ctx, asset("complete.sh"), cwd, 15_000, listOf(mode, token))
+        if (r.error != null) return null
+        val list = r.stdout.lines().filter { it.isNotBlank() }.map { p ->
+            val shown = if (mode == "f" && token.startsWith("~") && p.startsWith(TERMUX_HOME))
+                "~" + p.removePrefix(TERMUX_HOME) else p
+            shown.shEscape()
+        }
+        return Completion(start, list)
+    }
 
     // ───────── الحزم ─────────
     var installed by mutableStateOf<List<Pkg>>(emptyList()); private set
@@ -169,20 +276,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val r = TermuxBridge.run(ctx, "export DEBIAN_FRONTEND=noninteractive\n$script 2>&1", timeoutMs = 900_000)
             val text = (r.stdout + (r.error?.let { "\n⚠ $it" } ?: "")).trim().takeLast(40_000)
-            opLog = OpLog(title, text.ifBlank { "(لا يوجد خرج)" }, running = false, ok = r.ok)
+            opLog = OpLog(title, text.ifBlank { s(R.string.op_no_output) }, running = false, ok = r.ok)
             loadInstalled()
             info = emptyMap()
         }
     }
 
     fun installPkg(name: String) =
-        pkgOp("تثبيت $name", "pkg install -y ${name.shq()}")
+        pkgOp(s(R.string.op_install, name), "pkg install -y ${name.shq()}")
 
     fun removePkg(name: String) =
-        pkgOp("إزالة $name", "pkg uninstall -y ${name.shq()}")
+        pkgOp(s(R.string.op_remove, name), "pkg uninstall -y ${name.shq()}")
 
     fun upgradeAll() =
-        pkgOp("تحديث كل الحزم", "pkg update -y && pkg upgrade -y -o Dpkg::Options::=--force-confnew")
+        pkgOp(s(R.string.op_upgrade_all), "pkg update -y && pkg upgrade -y -o Dpkg::Options::=--force-confnew")
 
     fun dismissOp() { if (opLog?.running != true) opLog = null }
 
@@ -191,7 +298,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var files by mutableStateOf<List<FileItem>>(emptyList()); private set
     var filesLoading by mutableStateOf(false); private set
     var filesError by mutableStateOf<String?>(null); private set
-    var preview by mutableStateOf<FilePreview?>(null); private set
 
     fun openDir(path: String = filesPath) {
         if (link != LinkState.READY) return
@@ -200,7 +306,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val r = TermuxBridge.run(ctx, "cd ${path.shq()} && pwd && ls -1Ap --group-directories-first", timeoutMs = 30_000)
             if (r.error != null || !r.ok) {
-                filesError = r.error ?: r.combined.ifBlank { "تعذّر فتح المجلد" }
+                filesError = r.error ?: r.combined.ifBlank { s(R.string.fl_open_failed) }
             } else {
                 val lines = r.stdout.lines().filter { it.isNotBlank() }
                 filesPath = lines.firstOrNull() ?: path
@@ -215,15 +321,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun child(name: String) = if (filesPath == "/") "/$name" else "$filesPath/$name"
 
     fun up() = openDir(filesPath.substringBeforeLast('/').ifEmpty { "/" })
-    fun openItem(item: FileItem) {
-        if (item.isDir) { openDir(child(item.name)); return }
-        viewModelScope.launch {
-            val r = TermuxBridge.run(ctx, "head -c 30000 -- ${child(item.name).shq()}", timeoutMs = 30_000)
-            preview = FilePreview(item.name, r.error ?: r.combined.ifEmpty { "(ملف فارغ)" })
-        }
-    }
 
-    fun closePreview() { preview = null }
+    fun openItem(item: FileItem) {
+        if (item.isDir) openDir(child(item.name)) else openEditor(child(item.name), item.name)
+    }
 
     fun mkdir(name: String) {
         if (name.isBlank()) return
@@ -233,10 +334,80 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun newFile(name: String) {
+        val n = name.trim()
+        if (n.isEmpty() || '/' in n) return
+        viewModelScope.launch {
+            val path = child(n)
+            val r = TermuxBridge.run(ctx, "[ -e ${path.shq()} ] || : > ${path.shq()}", timeoutMs = 30_000)
+            openDir()
+            if (r.error == null) openEditor(path, n)
+        }
+    }
+
     fun deleteItem(item: FileItem) {
         viewModelScope.launch {
             TermuxBridge.run(ctx, "rm -rf -- ${child(item.name).shq()}", timeoutMs = 60_000)
             openDir()
+        }
+    }
+
+    // ───────── المحرر ─────────
+    var editor by mutableStateOf<EditorState?>(null); private set
+    var editorSaving by mutableStateOf(false); private set
+
+    fun openEditor(path: String, name: String) {
+        editor = EditorState(path, name)
+        viewModelScope.launch {
+            val r = TermuxBridge.run(ctx, asset("open_file.sh"), timeoutMs = 30_000, args = listOf(path))
+            val out = r.stdout
+            val st = when {
+                r.error != null -> EditorState(path, name, loading = false, error = r.error)
+                out.startsWith("@@BIG@@") -> {
+                    val kb = (out.removePrefix("@@BIG@@").trim().toLongOrNull() ?: 0L) / 1000
+                    EditorState(path, name, loading = false, error = s(R.string.ed_too_big, kb, EDITOR_MAX_BYTES / 1000))
+                }
+                out.startsWith("@@BINARY@@") -> EditorState(path, name, loading = false, error = s(R.string.ed_binary))
+                out.startsWith("@@ERR@@") -> EditorState(path, name, loading = false, error = s(R.string.ed_missing))
+                !r.ok -> EditorState(path, name, loading = false, error = r.combined.ifBlank { s(R.string.ed_missing) })
+                else -> EditorState(path, name, loading = false, text = out)
+            }
+            // المستخدم قد يكون أغلق المحرر أثناء التحميل
+            if (editor?.path == path) editor = st
+        }
+    }
+
+    fun closeEditor() { editor = null; editorSaving = false }
+
+    /** يحفظ [text] في ملف المحرر (على دفعات base64 لتفادي حد طول الوسائط). */
+    fun saveEditor(text: String, onDone: (String?) -> Unit) {
+        val ed = editor ?: return
+        if (editorSaving) return
+        editorSaving = true
+        viewModelScope.launch {
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            if (bytes.size > EDITOR_MAX_BYTES) {
+                editorSaving = false
+                onDone(s(R.string.ed_too_big, bytes.size / 1000, EDITOR_MAX_BYTES / 1000))
+                return@launch
+            }
+            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val script = asset("save_file.sh")
+            val chunks = b64.chunked(100_000).ifEmpty { listOf("") }
+            var err: String? = null
+            for ((i, chunk) in chunks.withIndex()) {
+                val last = i == chunks.lastIndex
+                val r = TermuxBridge.run(
+                    ctx, script, timeoutMs = 60_000,
+                    args = listOf(chunk, ed.path, if (i == 0) "w" else "a", if (last) "1" else "0"),
+                )
+                if (r.error != null || !r.ok || (last && !r.stdout.contains("saved"))) {
+                    err = r.error ?: r.combined.ifBlank { "exit ${r.exitCode}" }
+                    break
+                }
+            }
+            editorSaving = false
+            onDone(err)
         }
     }
 

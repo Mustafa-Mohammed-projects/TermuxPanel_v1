@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -25,8 +26,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.termuxpanel.app.R
 import com.termuxpanel.app.termux.LinkState
 import com.termuxpanel.app.termux.TermuxBridge
 import com.termuxpanel.app.ui.components.ErrorText
@@ -45,7 +48,12 @@ private const val ENABLE_EXTERNAL_CMD =
         "|| echo 'allow-external-apps=true' >> ~/.termux/termux.properties"
 
 @Composable
-fun HomeScreen(vm: MainViewModel, onRequestPermission: () -> Unit, onGoPackages: () -> Unit) {
+fun HomeScreen(
+    vm: MainViewModel,
+    onRequestPermission: () -> Unit,
+    onGoPackages: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
     val ctx: Context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
@@ -53,84 +61,83 @@ fun HomeScreen(vm: MainViewModel, onRequestPermission: () -> Unit, onGoPackages:
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Panel(title = "حالة الاتصال بـ Termux") {
+        Panel(title = stringResource(R.string.home_status_title)) {
             when (vm.link) {
                 LinkState.NOT_INSTALLED -> {
-                    StatusPill("Termux غير مثبّت", Danger)
-                    Text(
-                        "ثبّت تطبيق Termux الأصلي (من F-Droid أو من GitHub) ثم ارجع هنا. " +
-                            "إصدار Google Play قديم ولا يدعم RUN_COMMAND.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    StatusPill(stringResource(R.string.home_not_installed), Danger)
+                    Text(stringResource(R.string.home_not_installed_hint), style = MaterialTheme.typography.bodyMedium)
                 }
                 LinkState.NO_PERMISSION -> {
-                    StatusPill("إذن التشغيل غير ممنوح", Warn)
-                    Text(
-                        "يحتاج التطبيق إذن «تشغيل الأوامر في Termux» ليعمل كواجهة رسومية له.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Button(onClick = onRequestPermission) { Text("منح الإذن") }
+                    StatusPill(stringResource(R.string.home_no_perm), Warn)
+                    Text(stringResource(R.string.home_no_perm_hint), style = MaterialTheme.typography.bodyMedium)
+                    Button(onClick = onRequestPermission) { Text(stringResource(R.string.home_grant)) }
                 }
-                LinkState.READY -> {
-                    StatusPill("متصل وجاهز", Accent)
-                }
+                LinkState.READY -> StatusPill(stringResource(R.string.home_ready), Accent)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (vm.link != LinkState.NOT_INSTALLED) {
                     OutlinedButton(onClick = { TermuxBridge.launchTermux(ctx) }) {
                         Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp))
-                        Text("  فتح Termux")
+                        Text("  " + stringResource(R.string.home_open_termux))
                     }
                 }
                 OutlinedButton(onClick = { vm.refreshLink(); vm.loadInfo() }) {
                     Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp))
-                    Text("  إعادة الفحص")
+                    Text("  " + stringResource(R.string.home_rescan))
                 }
             }
         }
 
         if (vm.link == LinkState.READY) {
-            Panel(title = "معلومات النظام") {
+            Panel(title = stringResource(R.string.home_info_title)) {
                 when {
                     vm.infoLoading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Loading(); Text("   جارٍ القراءة من Termux…")
+                        Loading(); Text("   " + stringResource(R.string.home_info_loading))
                     }
-                    vm.infoError != null -> {
-                        ErrorText(vm.infoError!!)
-                    }
+                    vm.infoError != null -> ErrorText(vm.infoError!!)
                     else -> {
                         val labels = listOf(
-                            "device" to "الجهاز", "android" to "أندرويد", "kernel" to "النواة",
-                            "arch" to "المعمارية", "shell" to "الصدفة", "storage" to "التخزين",
-                            "mem" to "الذاكرة", "uptime" to "مدة التشغيل", "packages" to "الحزم المثبّتة",
+                            "device" to R.string.info_device, "android" to R.string.info_android,
+                            "kernel" to R.string.info_kernel, "arch" to R.string.info_arch,
+                            "shell" to R.string.info_shell, "storage" to R.string.info_storage,
+                            "mem" to R.string.info_mem, "uptime" to R.string.info_uptime,
+                            "packages" to R.string.info_packages, "home" to R.string.info_home,
                         )
-                        labels.forEach { (k, label) -> vm.info[k]?.let { KeyValue(label, it) } }
-                        vm.info["home"]?.let { KeyValue("المجلد الرئيسي", it) }
+                        labels.forEach { (k, res) -> vm.info[k]?.let { KeyValue(stringResource(res), it) } }
                     }
                 }
             }
-            Panel(title = "إجراءات سريعة") {
+            Panel(title = stringResource(R.string.home_quick_title)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    FilledTonalButton(onClick = { vm.upgradeAll(); onGoPackages() }) { Text("تحديث الحزم") }
-                    FilledTonalButton(onClick = onGoPackages) { Text("إدارة الحزم") }
+                    FilledTonalButton(onClick = { vm.upgradeAll(); onGoPackages() }) {
+                        Text(stringResource(R.string.home_update_pkgs))
+                    }
+                    FilledTonalButton(onClick = onGoPackages) { Text(stringResource(R.string.home_manage_pkgs)) }
                 }
             }
         }
 
-        Panel(title = "الإعداد المطلوب (مرة واحدة)") {
+        Panel(title = stringResource(R.string.settings)) {
             Text(
-                "لكي يقبل Termux أوامر من تطبيق آخر يجب تفعيل الخيار التالي، ثم إغلاق Termux بالكامل " +
-                    "وفتحه من جديد. افتح Termux والصق هذا الأمر:",
+                stringResource(R.string.home_settings_hint),
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Mono(
-                ENABLE_EXTERNAL_CMD,
-                selectable = true,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            OutlinedButton(onClick = { clipboard.setText(AnnotatedString(ENABLE_EXTERNAL_CMD)) }) {
-                Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp))
-                Text("  نسخ الأمر")
+            FilledTonalButton(onClick = onOpenSettings) {
+                Icon(Icons.Filled.Settings, null, Modifier.size(18.dp))
+                Text("  " + stringResource(R.string.home_open_settings))
+            }
+        }
+
+        // خطوات الإعداد تختفي تلقائياً بعد التحقق من نجاح أول أمر عبر RUN_COMMAND
+        if (!vm.settings.setupDone) {
+            Panel(title = stringResource(R.string.home_setup_title)) {
+                Text(stringResource(R.string.home_setup_text), style = MaterialTheme.typography.bodyMedium)
+                Mono(ENABLE_EXTERNAL_CMD, selectable = true, color = MaterialTheme.colorScheme.primary)
+                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(ENABLE_EXTERNAL_CMD)) }) {
+                    Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp))
+                    Text("  " + stringResource(R.string.home_copy_cmd))
+                }
             }
         }
     }

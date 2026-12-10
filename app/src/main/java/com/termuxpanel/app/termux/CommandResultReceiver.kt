@@ -3,6 +3,8 @@ package com.termuxpanel.app.termux
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.termuxpanel.app.Loc
+import com.termuxpanel.app.R
 
 /** يستقبل حزمة النتيجة التي يعيدها Termux بعد انتهاء الأمر. */
 class CommandResultReceiver : BroadcastReceiver() {
@@ -11,7 +13,7 @@ class CommandResultReceiver : BroadcastReceiver() {
         if (id < 0) return
         val b = intent.getBundleExtra("result")
         val result = if (b == null) {
-            CmdResult(error = "لم تصل نتيجة من Termux")
+            CmdResult(error = Loc.str(context, R.string.err_no_result))
         } else {
             val errCode = b.getInt("err", -1)
             val errMsg = b.getString("errmsg")

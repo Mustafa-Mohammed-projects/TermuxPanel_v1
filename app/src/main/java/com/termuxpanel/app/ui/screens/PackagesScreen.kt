@@ -40,7 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import com.termuxpanel.app.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.termuxpanel.app.termux.LinkState
@@ -71,11 +73,11 @@ fun PackagesScreen(vm: MainViewModel) {
                 modifier = Modifier.weight(1f),
                 enabled = ready,
                 singleLine = true,
-                placeholder = { Text("ابحث عن حزمة في المستودع…") },
+                placeholder = { Text(stringResource(R.string.pk_search_hint)) },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) IconButton(onClick = { query = ""; vm.clearSearch() }) {
-                        Icon(Icons.Filled.Close, "مسح")
+                        Icon(Icons.Filled.Close, stringResource(R.string.clear))
                     }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrect = false),
@@ -83,7 +85,7 @@ fun PackagesScreen(vm: MainViewModel) {
                 shape = RoundedCornerShape(14.dp),
             )
             IconButton(onClick = { vm.loadInstalled() }, enabled = ready) {
-                Icon(Icons.Filled.Refresh, "تحديث القائمة")
+                Icon(Icons.Filled.Refresh, stringResource(R.string.pk_refresh))
             }
         }
 
@@ -95,7 +97,7 @@ fun PackagesScreen(vm: MainViewModel) {
         val list: List<Pkg> = results ?: vm.installed
 
         Text(
-            if (results != null) "نتائج البحث (${results.size})" else "المثبّتة (${vm.installed.size})",
+            if (results != null) stringResource(R.string.pk_results, results.size) else stringResource(R.string.pk_installed, vm.installed.size),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -127,11 +129,11 @@ fun PackagesScreen(vm: MainViewModel) {
                         }
                         if (isInstalled) {
                             IconButton(onClick = { confirmRemove = p.name }) {
-                                Icon(Icons.Filled.Delete, "إزالة", tint = Danger)
+                                Icon(Icons.Filled.Delete, stringResource(R.string.remove), tint = Danger)
                             }
                         } else {
                             IconButton(onClick = { vm.installPkg(p.name) }) {
-                                Icon(Icons.Filled.Download, "تثبيت", tint = Accent)
+                                Icon(Icons.Filled.Download, stringResource(R.string.install), tint = Accent)
                             }
                         }
                     }
@@ -143,14 +145,14 @@ fun PackagesScreen(vm: MainViewModel) {
     confirmRemove?.let { name ->
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
-            title = { Text("إزالة الحزمة؟") },
+            title = { Text(stringResource(R.string.pk_remove_title)) },
             text = { Mono(name, size = 14.sp) },
             confirmButton = {
                 TextButton(onClick = { vm.removePkg(name); confirmRemove = null }) {
-                    Text("إزالة", color = Danger)
+                    Text(stringResource(R.string.remove), color = Danger)
                 }
             },
-            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("إلغاء") } },
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 
@@ -160,7 +162,7 @@ fun PackagesScreen(vm: MainViewModel) {
             title = { Text(op.title, fontWeight = FontWeight.Bold) },
             text = {
                 if (op.running) {
-                    Row(verticalAlignment = Alignment.CenterVertically) { Loading(); Text("   جارٍ التنفيذ…") }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Loading(); Text("   " + stringResource(R.string.op_running)) }
                 } else {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         Mono(op.text, selectable = true, size = 11.sp)
@@ -169,7 +171,7 @@ fun PackagesScreen(vm: MainViewModel) {
             },
             confirmButton = {
                 if (!op.running) TextButton(onClick = { vm.dismissOp() }) {
-                    Text(if (op.ok) "تم ✓" else "إغلاق")
+                    Text(stringResource(if (op.ok) R.string.op_done else R.string.close))
                 }
             },
         )

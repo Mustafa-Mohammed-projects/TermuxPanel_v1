@@ -9,14 +9,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -30,14 +29,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.termuxpanel.app.R
 import com.termuxpanel.app.termux.LinkState
 import com.termuxpanel.app.ui.components.ErrorText
 import com.termuxpanel.app.ui.components.Loading
@@ -51,6 +51,7 @@ import com.termuxpanel.app.vm.MainViewModel
 fun FilesScreen(vm: MainViewModel) {
     val ready = vm.link == LinkState.READY
     var newFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    var newFile by rememberSaveable { mutableStateOf<String?>(null) }
     var toDelete by remember { mutableStateOf<FileItem?>(null) }
 
     LaunchedEffect(ready) { if (ready && vm.files.isEmpty()) vm.openDir() }
@@ -58,14 +59,21 @@ fun FilesScreen(vm: MainViewModel) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.up() }, enabled = ready && vm.filesPath != "/") {
-                Icon(Icons.Filled.ArrowUpward, "للأعلى")
+                Icon(Icons.Filled.ArrowUpward, stringResource(R.string.fl_up))
             }
             Mono(
                 vm.filesPath, modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                 size = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            IconButton(onClick = { newFolder = "" }, enabled = ready) { Icon(Icons.Filled.CreateNewFolder, "مجلد جديد") }
-            IconButton(onClick = { vm.openDir() }, enabled = ready) { Icon(Icons.Filled.Refresh, "تحديث") }
+            IconButton(onClick = { newFile = "" }, enabled = ready) {
+                Icon(Icons.Filled.NoteAdd, stringResource(R.string.fl_new_file))
+            }
+            IconButton(onClick = { newFolder = "" }, enabled = ready) {
+                Icon(Icons.Filled.CreateNewFolder, stringResource(R.string.fl_new_folder))
+            }
+            IconButton(onClick = { vm.openDir() }, enabled = ready) {
+                Icon(Icons.Filled.Refresh, stringResource(R.string.fl_refresh))
+            }
         }
         HorizontalDivider()
 
@@ -83,10 +91,12 @@ fun FilesScreen(vm: MainViewModel) {
                         if (f.isDir) Icons.Filled.Folder else Icons.Filled.InsertDriveFile, null,
                         tint = if (f.isDir) Info else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Mono(f.name, modifier = Modifier.weight(1f).padding(vertical = 14.dp), size = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurface)
+                    Mono(
+                        f.name, modifier = Modifier.weight(1f).padding(vertical = 14.dp), size = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                     IconButton(onClick = { toDelete = f }) {
-                        Icon(Icons.Filled.Delete, "حذف", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Filled.Delete, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -94,37 +104,60 @@ fun FilesScreen(vm: MainViewModel) {
     }
 
     newFolder?.let { name ->
-        AlertDialog(
-            onDismissRequest = { newFolder = null },
-            title = { Text("مجلد جديد") },
-            text = {
-                OutlinedTextField(name, { newFolder = it }, singleLine = true, label = { Text("الاسم") })
-            },
-            confirmButton = {
-                TextButton(onClick = { vm.mkdir(name); newFolder = null }, enabled = name.isNotBlank()) { Text("إنشاء") }
-            },
-            dismissButton = { TextButton(onClick = { newFolder = null }) { Text("إلغاء") } },
+        NameDialog(
+            title = stringResource(R.string.fl_new_folder),
+            value = name,
+            onValue = { newFolder = it },
+            onDismiss = { newFolder = null },
+            onConfirm = { vm.mkdir(name); newFolder = null },
+        )
+    }
+
+    newFile?.let { name ->
+        NameDialog(
+            title = stringResource(R.string.fl_new_file),
+            value = name,
+            onValue = { newFile = it },
+            onDismiss = { newFile = null },
+            onConfirm = { vm.newFile(name); newFile = null },
         )
     }
 
     toDelete?.let { f ->
         AlertDialog(
             onDismissRequest = { toDelete = null },
-            title = { Text(if (f.isDir) "حذف المجلد وكل محتوياته؟" else "حذف الملف؟") },
+            title = { Text(stringResource(if (f.isDir) R.string.fl_delete_dir else R.string.fl_delete_file)) },
             text = { Mono(f.name, size = 14.sp) },
             confirmButton = {
-                TextButton(onClick = { vm.deleteItem(f); toDelete = null }) { Text("حذف", color = Danger) }
+                TextButton(onClick = { vm.deleteItem(f); toDelete = null }) {
+                    Text(stringResource(R.string.delete), color = Danger)
+                }
             },
-            dismissButton = { TextButton(onClick = { toDelete = null }) { Text("إلغاء") } },
+            dismissButton = { TextButton(onClick = { toDelete = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
+}
 
-    vm.preview?.let { p ->
-        AlertDialog(
-            onDismissRequest = { vm.closePreview() },
-            title = { Mono(p.name, size = 14.sp) },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Mono(p.text, selectable = true, size = 11.sp) } },
-            confirmButton = { TextButton(onClick = { vm.closePreview() }) { Text("إغلاق") } },
-        )
-    }
+@Composable
+private fun NameDialog(
+    title: String,
+    value: String,
+    onValue: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value, onValue, singleLine = true,
+                label = { Text(stringResource(R.string.name)) },
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = value.isNotBlank()) { Text(stringResource(R.string.create)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }
